@@ -113,10 +113,10 @@ const (
 	PendingModelRecoveryRequest PendingRequestKind = "model_recovery"
 	PendingApproval             PendingRequestKind = "approval"
 	// PendingUserQuestion is a lead-agent clarification waiting for the host.
-	PendingUserQuestion          PendingRequestKind = "user_question"
-	PendingUserInteraction       PendingRequestKind = "user_interaction"
-	PendingToolRecovery          PendingRequestKind = "tool_recovery"
-	PendingExecutionBlocker      PendingRequestKind = "execution_blocker"
+	PendingUserQuestion            PendingRequestKind = "user_question"
+	PendingUserInteraction         PendingRequestKind = "user_interaction"
+	PendingToolRecovery            PendingRequestKind = "tool_recovery"
+	PendingExecutionBlocker        PendingRequestKind = "execution_blocker"
 	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
 )
 
@@ -293,6 +293,37 @@ func (r *SessionRuntime) SubmitTurnWithID(ctx context.Context, request TurnReque
 	}
 	submission, _, err := r.core.submitTurnWithID(ctx, r.sessionID, request, mode, false, submissionID, digest)
 	return submission, err
+}
+
+// LookupTurnSubmission returns the receipt previously committed for this session
+// and submission ID. It does not submit work, compare input, or acquire a lease.
+func (r *SessionRuntime) LookupTurnSubmission(ctx context.Context, submissionID string) (TurnSubmission, bool, error) {
+	if r == nil || r.core == nil || ctx == nil || r.sessionID == "" || submissionID == "" {
+		return TurnSubmission{}, false, errors.New("session runtime, context, and submission id are required")
+	}
+	raw, found, err := r.core.sessions.LookupTurnSubmission(ctx, r.sessionID, submissionID)
+	return decodeTurnSubmissionReceipt(raw, found, err)
+}
+
+// LookupTurnSubmissionWithDigest also verifies that the supplied input digest
+// matches the original submission. It never enqueues a turn.
+func (r *SessionRuntime) LookupTurnSubmissionWithDigest(ctx context.Context, submissionID string, digest []byte) (TurnSubmission, bool, error) {
+	if r == nil || r.core == nil || ctx == nil || r.sessionID == "" || submissionID == "" || len(digest) == 0 {
+		return TurnSubmission{}, false, errors.New("session runtime, context, submission id, and digest are required")
+	}
+	raw, found, err := r.core.sessions.TurnSubmission(ctx, r.sessionID, submissionID, digest)
+	return decodeTurnSubmissionReceipt(raw, found, err)
+}
+
+func decodeTurnSubmissionReceipt(raw []byte, found bool, err error) (TurnSubmission, bool, error) {
+	if err != nil || !found {
+		return TurnSubmission{}, false, err
+	}
+	var receipt TurnSubmission
+	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.ExecutionID == "" {
+		return TurnSubmission{}, false, errors.New("invalid stored turn submission receipt")
+	}
+	return receipt, true, nil
 }
 
 // SubmitAnalysisTurnWithID accepts a read-only analysis turn and persists its

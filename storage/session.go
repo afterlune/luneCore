@@ -188,6 +188,8 @@ type SessionStore interface {
 	DeleteUserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string) error
 
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
+	// LookupTurnSubmission returns an existing receipt without comparing a request digest.
+	LookupTurnSubmission(ctx context.Context, sessionID, submissionID string) ([]byte, bool, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
 	EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error)

@@ -326,6 +326,51 @@ func TestSessionRuntimeQueueInputIsFIFOAndSubmissionContextOnlyControlsAdmission
 	}
 }
 
+func TestLookupTurnSubmissionIsScopedAndReadOnly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	provider := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
+	client := newProgrammaticCore(t, provider)
+	session, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntime(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	otherRT, err := client.OpenSessionRuntimeReadOnly(ctx, other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherRT.Close(context.Background())
+	sub, err := rt.SubmitTurnWithID(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "receipt")}, StartIfIdle, "receipt-id", []byte("digest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = receiveProviderInput(t, provider.entered)
+	provider.release <- struct{}{}
+	result, err := rt.WaitTurn(ctx, sub.ExecutionID)
+	if err != nil || result.Status != TaskCompleted {
+		t.Fatalf("complete receipt turn: %v, %v", result.Status, err)
+	}
+	got, found, err := rt.LookupTurnSubmission(ctx, "receipt-id")
+	if err != nil || !found || sub.ExecutionID != got.ExecutionID {
+		t.Fatalf("receipt: %v %v %v", got, found, err)
+	}
+	if _, found, err := otherRT.LookupTurnSubmission(ctx, "receipt-id"); err != nil || found {
+		t.Fatalf("cross-session receipt: %v, %v", found, err)
+	}
+	if _, _, err := rt.LookupTurnSubmissionWithDigest(ctx, "receipt-id", []byte("different")); err == nil {
+		t.Fatal("accepted a mismatched request digest")
+	}
+}
+
 func TestSessionRuntimeReplacesQueuedTurnAndCancelsLaterTurns(t *testing.T) {
 	provider := &barrierHostProvider{entered: make(chan string, 3), release: make(chan struct{}, 3)}
 	client := newProgrammaticCore(t, provider)
