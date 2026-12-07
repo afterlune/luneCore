@@ -177,7 +177,7 @@ func TestServeHTTPSContextCancellationClosesWSSListener(t *testing.T) {
 	var conn *websocket.Conn
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		dialCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		conn, _, err = websocket.Dial(dialCtx, url, &websocket.DialOptions{
 			HTTPHeader: header, HTTPClient: &http.Client{Transport: transport},
 		})

@@ -510,7 +510,7 @@ func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel
 	if err != nil {
 		t.Fatalf("New pluggable Core: %v", err)
 	}
-	t.Cleanup(func() { _ = core.Close(context.Background()) })
+	t.Cleanup(func() { _ = core.Shutdown(context.Background()) })
 	return core
 }
 
@@ -632,9 +632,10 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		}
 		defer rt.Close(context.Background())
 
-		if _, err := rt.SubmitTurn(context.Background(), TurnRequest{
+		sub, err := rt.SubmitTurn(context.Background(), TurnRequest{
 			Input: mustSettingsTaskInput(t, "run until lease revoked"),
-		}, StartIfIdle); err != nil {
+		}, StartIfIdle)
+		if err != nil {
 			t.Fatal(err)
 		}
 
@@ -649,6 +650,9 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		case <-provider.canceled:
 		case <-time.After(3 * time.Second):
 			t.Fatal("revoking lease did not cancel active execution")
+		}
+		if res, err := rt.WaitTurn(context.Background(), sub.ExecutionID); err != nil || res.Status != TaskPaused {
+			t.Fatalf("WaitTurn after lease loss = (%#v, %v), want paused", res, err)
 		}
 
 		gs.mu.Lock()

@@ -94,7 +94,9 @@ func waitForApprovalRequest(t *testing.T, rt *SessionRuntime, events <-chan Even
 		if err == nil {
 			for _, req := range pending {
 				if req.Kind == PendingApproval && req.Approval != nil {
-					return *req.Approval
+					if st, stErr := rt.State(context.Background()); stErr == nil && st.Task.Status == TaskPaused {
+						return *req.Approval
+					}
 				}
 			}
 		}
@@ -104,7 +106,17 @@ func waitForApprovalRequest(t *testing.T, rt *SessionRuntime, events <-chan Even
 				t.Fatal("event stream closed before approval request")
 			}
 			if ev.Kind == EventApprovalRequired && ev.Approval != nil {
-				return *ev.Approval
+				for {
+					st, stErr := rt.State(context.Background())
+					if stErr == nil && st.Task.Status == TaskPaused {
+						return *ev.Approval
+					}
+					select {
+					case <-deadline:
+						t.Fatal("timed out waiting for paused approval state")
+					case <-time.After(15 * time.Millisecond):
+					}
+				}
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for EventApprovalRequired")
@@ -227,14 +239,18 @@ func TestDurableToolApprovalDenyAndAllowSessionAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		approval := waitForApprovalRequest(t, rt, events)
-		_ = rt.Close(context.Background())
-		_ = client.Close(context.Background())
+		if err := rt.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 
 		reopened, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = reopened.Close(context.Background()) })
+		t.Cleanup(func() { _ = reopened.Shutdown(context.Background()) })
 		reopenedRT, err := reopened.OpenSessionRuntime(context.Background(), saved.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -290,14 +306,18 @@ func TestDurableToolApprovalDenyAndAllowSessionAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		approval := waitForApprovalRequest(t, rt, events)
-		_ = rt.Close(context.Background())
-		_ = client.Close(context.Background())
+		if err := rt.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 
 		reopened, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = reopened.Close(context.Background()) })
+		t.Cleanup(func() { _ = reopened.Shutdown(context.Background()) })
 		reopenedRT, err := reopened.OpenSessionRuntime(context.Background(), saved.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -370,8 +390,12 @@ func TestCrashBeforeSecondToolApprovalReusesFirstCompletedTool(t *testing.T) {
 	if readTool.calls.Load() != 1 || netTool.calls.Load() != 0 {
 		t.Fatalf("unexpected counts before restart: read=%d net=%d", readTool.calls.Load(), netTool.calls.Load())
 	}
-	_ = rt.Close(context.Background())
-	_ = client.Close(context.Background())
+	if err := rt.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	reopened, err := New(cfg)
 	if err != nil {
