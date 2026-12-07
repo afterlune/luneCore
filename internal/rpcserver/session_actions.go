@@ -348,6 +348,23 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 }
 
 func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcError) {
+	if method == "mcp.callTool" {
+		var callParams struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments,omitempty"`
+		}
+		if err := c.readParams(raw, &callParams); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(callParams.Name) == "" {
+			return nil, &rpcError{Code: -32602, Message: "name is required"}
+		}
+		result, err := c.server.core.CallMCPTool(c.ctx, callParams.Name, callParams.Arguments)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		return result, nil
+	}
 	var params struct {
 		SessionID  string            `json:"sessionId,omitempty"`
 		ServerName string            `json:"serverName,omitempty"`
@@ -359,6 +376,12 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 		return nil, err
 	}
 	switch method {
+	case "mcp.listTools":
+		tools := c.server.core.ListMCPTools(params.ServerName)
+		if tools == nil {
+			tools = []core.MCPToolInfo{}
+		}
+		return tools, nil
 	case "mcp.servers":
 		servers := c.server.core.MCPServers()
 		if servers == nil {

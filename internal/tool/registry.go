@@ -32,6 +32,7 @@ type Registry struct {
 	uncategorized   int
 	groups          map[string][]string
 	mcpDefaults     map[string]mcpDefaultTool
+	mcpServerByTool map[string]string
 	eventObserver   ToolEventObserver
 	callController  ToolCallController
 	interceptors    []publictool.Interceptor
@@ -117,9 +118,10 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 		logger:        logger,
 		tools:         make(map[string]Tool, len(registrations)),
 		toolMetadata:  make(map[string]model.ToolMetadata, len(registrations)),
-		definitions:   make(map[string]model.FunctionTool, len(registrations)),
-		categoryTools: make(map[string][]string),
-		permissions:   newPermissionSettings(PermissionModeReadOnly),
+		definitions:     make(map[string]model.FunctionTool, len(registrations)),
+		categoryTools:   make(map[string][]string),
+		mcpServerByTool: make(map[string]string),
+		permissions:     newPermissionSettings(PermissionModeReadOnly),
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration); err != nil {
@@ -343,14 +345,22 @@ const (
 // ReplaceGroup validates and publishes a complete set in one registry update.
 // Tools that belong to any other group or were registered individually are reserved.
 func (r *Registry) ReplaceGroup(source string, registrations []ToolRegistration) error {
-	return r.replaceGroup(source, registrations, groupOverrideNone)
+	return r.replaceGroup(source, "", registrations, groupOverrideNone, false)
+}
+
+// ReplaceMCPTools publishes non-override MCP tools owned by serverName.
+func (r *Registry) ReplaceMCPTools(serverName, source string, registrations []ToolRegistration) error {
+	if serverName == "" || serverName != strings.TrimSpace(serverName) {
+		return errors.New("MCP server name must be nonempty and unpadded")
+	}
+	return r.replaceGroup(source, serverName, registrations, groupOverrideNone, true)
 }
 
 // ReplaceGroupWithOverrides validates and publishes a host tool group that may
 // both add new custom tools and dynamically override built-in tools. Removing
 // or emptying the group restores overridden built-in defaults atomically.
 func (r *Registry) ReplaceGroupWithOverrides(source string, registrations []ToolRegistration) error {
-	return r.replaceGroup(source, registrations, groupOverrideHost)
+	return r.replaceGroup(source, "", registrations, groupOverrideHost, false)
 }
 
 // ReplaceMCPGroup lets an MCP server replace the built-in tools it has
@@ -359,10 +369,10 @@ func (r *Registry) ReplaceMCPGroup(serverName, source string, registrations []To
 	if serverName == "" || serverName != strings.TrimSpace(serverName) {
 		return errors.New("MCP server name must be nonempty and unpadded")
 	}
-	return r.replaceGroup(source, registrations, groupOverrideMCP)
+	return r.replaceGroup(source, serverName, registrations, groupOverrideMCP, true)
 }
 
-func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, mode groupOverrideMode) error {
+func (r *Registry) replaceGroup(source, serverName string, registrations []ToolRegistration, mode groupOverrideMode, trackMCP bool) error {
 	if source == "" || source != strings.TrimSpace(source) {
 		return errors.New("tool source must be nonempty and unpadded")
 	}
@@ -436,6 +446,17 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	r.definitions, r.definitionOrder = staged.definitions, staged.definitionOrder
 	r.categories, r.categoryOrder = staged.categories, staged.categoryOrder
 	r.categoryTools, r.uncategorized = staged.categoryTools, staged.uncategorized
+	if r.mcpServerByTool == nil {
+		r.mcpServerByTool = make(map[string]string)
+	}
+	for _, prevName := range previous {
+		delete(r.mcpServerByTool, prevName)
+	}
+	if mode == groupOverrideMCP || trackMCP {
+		for _, name := range names {
+			r.mcpServerByTool[name] = serverName
+		}
+	}
 	if len(registrations) == 0 {
 		delete(r.groups, source)
 	} else {
@@ -478,6 +499,7 @@ func (r *Registry) unregister(name string) bool {
 	delete(r.tools, name)
 	delete(r.toolMetadata, name)
 	delete(r.definitions, name)
+	delete(r.mcpServerByTool, name)
 	for index, existing := range r.definitionOrder {
 		if existing == name {
 			r.definitionOrder = append(r.definitionOrder[:index], r.definitionOrder[index+1:]...)
@@ -563,6 +585,82 @@ func (r *Registry) Definitions() []model.ResponseTool {
 	}
 	r.mu.RUnlock()
 	return definitions
+}
+
+// MCPToolInfo describes an enabled MCP-provided tool registered in Registry.
+type MCPToolInfo struct {
+	ServerName  string          `json:"serverName"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+// MCPToolDefinitions returns all enabled MCP tools sorted deterministically.
+func (r *Registry) MCPToolDefinitions(serverName string) []MCPToolInfo {
+	if r == nil {
+		return nil
+	}
+	filter := strings.TrimSpace(serverName)
+	r.mu.RLock()
+	items := make([]MCPToolInfo, 0, len(r.mcpServerByTool))
+	for name, srv := range r.mcpServerByTool {
+		if filter != "" && srv != filter {
+			continue
+		}
+		def, ok := r.definitions[name]
+		if !ok {
+			continue
+		}
+		items = append(items, MCPToolInfo{
+			ServerName:  srv,
+			Name:        def.Name,
+			Description: def.Description,
+			Parameters:  slices.Clone(def.Parameters),
+		})
+	}
+	r.mu.RUnlock()
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ServerName != items[j].ServerName {
+			return items[i].ServerName < items[j].ServerName
+		}
+		return items[i].Name < items[j].Name
+	})
+	return items
+}
+
+// IsMCPTool reports whether name belongs to an enabled MCP server group.
+func (r *Registry) IsMCPTool(name string) (string, bool) {
+	if r == nil || name == "" {
+		return "", false
+	}
+	r.mu.RLock()
+	srv, ok := r.mcpServerByTool[name]
+	r.mu.RUnlock()
+	return srv, ok
+}
+
+// RunMCPTool invokes an enabled MCP tool directly and refuses non-MCP tools.
+func (r *Registry) RunMCPTool(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	if r == nil {
+		return Result{}, errors.New("tool registry is unavailable")
+	}
+	if ctx == nil {
+		return Result{}, errors.New("context is required")
+	}
+	if strings.TrimSpace(name) == "" {
+		return Result{}, errors.New("tool name is required")
+	}
+	r.mu.RLock()
+	_, isMCP := r.mcpServerByTool[name]
+	registeredTool := r.tools[name]
+	r.mu.RUnlock()
+	if !isMCP || registeredTool == nil {
+		return Result{}, fmt.Errorf("tool %q is not an enabled MCP tool", name)
+	}
+	if len(arguments) == 0 {
+		arguments = json.RawMessage(`{}`)
+	}
+	return registeredTool.Run(ctx, arguments), nil
 }
 
 // Categories returns categories in registration order.

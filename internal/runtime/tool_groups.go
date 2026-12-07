@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/tool"
@@ -44,6 +45,9 @@ func (c *Core) replaceToolGroup(source string, registrations []publictool.Regist
 	converted, err := tool.HostToolRegistrations(registrations)
 	if err != nil {
 		return err
+	}
+	if parts := strings.SplitN(source, "/", 3); len(parts) == 3 && parts[0] == "mcp" && parts[2] != "" {
+		return c.registry.ReplaceMCPTools(parts[2], source, converted)
 	}
 	return c.registry.ReplaceGroup(source, converted)
 }

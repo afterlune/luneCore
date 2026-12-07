@@ -5,13 +5,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/internal/tool"
+	publicmodel "github.com/afterlune/luneCore/model"
 	publictool "github.com/afterlune/luneCore/tool"
 )
 
 type MCPOverrideChange = mcpapi.OverrideChange
+type MCPToolInfo = tool.MCPToolInfo
+
+type MCPToolCallResult struct {
+	Output string   `json:"output"`
+	Images []string `json:"images,omitempty"`
+	Failed bool     `json:"failed,omitempty"`
+}
+
+const maxDirectMCPOutputBytes = 32 * 1024
+
+func truncateMCPOutput(raw string, maxBytes int) string {
+	if len(raw) <= maxBytes {
+		return raw
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(raw[cut]) {
+		cut--
+	}
+	return raw[:cut] + "\n...[truncated]"
+}
 
 func (c *Core) publishMCPOverride(change MCPOverrideChange) {
 	c.publishLiveAll(Event{Kind: EventMCPOverrideChanged, MCPOverride: &change})
@@ -31,6 +56,87 @@ func (c *Core) MCPServers() []MCPServerStatus {
 		})
 	}
 	return result
+}
+
+func (c *Core) ListMCPTools(serverName string) []MCPToolInfo {
+	if c == nil || c.registry == nil {
+		return nil
+	}
+	return c.registry.MCPToolDefinitions(serverName)
+}
+
+func (c *Core) CallMCPTool(ctx context.Context, name string, arguments json.RawMessage) (MCPToolCallResult, error) {
+	if c == nil || c.registry == nil {
+		return MCPToolCallResult{}, errors.New("tool registry is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.RLock()
+	closed := c.closed || c.closing
+	c.mu.RUnlock()
+	if closed {
+		return MCPToolCallResult{}, errors.New("core is closed")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return MCPToolCallResult{}, errors.New("tool name is required")
+	}
+	callCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		callCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+	if len(arguments) == 0 {
+		arguments = json.RawMessage(`{}`)
+	}
+	res, err := c.registry.RunMCPTool(callCtx, name, arguments)
+	if err != nil {
+		return MCPToolCallResult{}, err
+	}
+	text, images := extractMCPResult(res)
+	return MCPToolCallResult{
+		Output: truncateMCPOutput(text, maxDirectMCPOutputBytes),
+		Images: images,
+		Failed: res.Err != nil,
+	}, nil
+}
+
+func extractMCPResult(res publictool.Result) (string, []string) {
+	var textParts []string
+	var images []string
+	if res.ModelOutput != nil {
+		if res.ModelOutput.Text != nil && *res.ModelOutput.Text != "" {
+			textParts = append(textParts, *res.ModelOutput.Text)
+		}
+		for _, part := range res.ModelOutput.Parts {
+			switch p := part.(type) {
+			case publicmodel.InputText:
+				if p.Text != "" {
+					textParts = append(textParts, p.Text)
+				}
+			case *publicmodel.InputText:
+				if p != nil && p.Text != "" {
+					textParts = append(textParts, p.Text)
+				}
+			case publicmodel.InputImage:
+				if p.ImageURL != "" && len(images) < 4 {
+					images = append(images, p.ImageURL)
+				}
+			case *publicmodel.InputImage:
+				if p != nil && p.ImageURL != "" && len(images) < 4 {
+					images = append(images, p.ImageURL)
+				}
+			}
+		}
+	} else if res.Output != "" {
+		textParts = append(textParts, res.Output)
+	}
+	if res.Err != nil {
+		textParts = append(textParts, "Error: "+res.Err.Error())
+	}
+	return strings.Join(textParts, "\n"), images
 }
 
 func (c *Core) EnableMCPServer(name string) error {

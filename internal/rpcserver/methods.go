@@ -91,7 +91,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.saveQuestionDraft(raw)
 	case "command.list", "command.read", "command.stop":
 		return c.manageCommand(method, raw)
-	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource":
+	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listTools", "mcp.callTool", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource":
 		return c.manageMCP(method, raw)
 	case "session.permission.get":
 		var params struct {
@@ -162,7 +162,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				"session.search", "session.fork", "session.rewind", "session.compact",
 				"turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.replaceHistory",
 				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage",
-				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
+				"goal.manage", "question.draft", "command.control", "mcp.inspect", "mcp.directTools", "workspace.files",
 				"permission.manage", "session.permission",
 				"review.workspace",
 				"task.diagnose",
