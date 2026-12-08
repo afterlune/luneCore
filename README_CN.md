@@ -1,5 +1,7 @@
 # Lune Core
 
+**Lune Core 已迁至 [Lune 主仓](https://github.com/afterlune/lune/tree/main/core)。** 新接入使用 `go get github.com/afterlune/lune/core@v0.1.2`，并将 Core 及其子包的导入前缀改为 `github.com/afterlune/lune/core`。包括 [v0.1.1](https://github.com/afterlune/luneCore/releases/tag/v0.1.1) 在内的旧版本仍可从本仓访问。Lune 应用请到 [Lune Releases](https://github.com/afterlune/lune/releases) 下载。
+
 [English](README.md)
 
 **可嵌入的 Agent 运行时。任务可以暂停等待人工审批，并在进程重启后继续执行。**

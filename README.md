@@ -1,5 +1,7 @@
 # Lune Core
 
+**Lune Core has moved to the [Lune repository](https://github.com/afterlune/lune/tree/main/core).** For new integrations, use `go get github.com/afterlune/lune/core@v0.1.2` and import `github.com/afterlune/lune/core`. Update the import prefix for any Core subpackages as well. Existing versions, including [v0.1.1](https://github.com/afterlune/luneCore/releases/tag/v0.1.1), remain available here. Download the Lune application from [Lune Releases](https://github.com/afterlune/lune/releases).
+
 [简体中文](README_CN.md)
 
 **An embeddable agent runtime that can pause for human approval and resume after a process restart.**
